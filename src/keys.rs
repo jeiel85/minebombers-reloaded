@@ -66,7 +66,7 @@ impl KeysConfig {
   pub fn save(&self, game_dir: &Path) -> Result<(), anyhow::Error> {
     let mut app_cfg = crate::config::AppConfig::load_or_create(game_dir);
     app_cfg.update_from_keys_config(self);
-    let _ = app_cfg.save(game_dir);
+    app_cfg.save(game_dir)?;
 
     let mut buf = Vec::with_capacity(32);
     for keys in self.keys.iter() {
@@ -76,7 +76,8 @@ impl KeysConfig {
       }
     }
     let file = game_dir.join("keysrel.cfg");
-    let _ = std::fs::write(file, &buf);
+    mb_core::atomic_write::write_atomic(&file, &buf)
+      .map_err(|err| anyhow::Error::new(err).context(format!("Failed to save key bindings to '{}'", file.display())))?;
     Ok(())
   }
 }

@@ -89,7 +89,7 @@ impl Highscores {
     assert_eq!(26 * 10, out.len());
 
     let path = game_dir.join("HIGHSCOR.DAT");
-    std::fs::write(&path, &out).map_err(|source| ScoresSaveError { path, source })?;
+    crate::atomic_write::write_atomic(&path, &out).map_err(|source| ScoresSaveError { path, source })?;
     Ok(())
   }
 }

@@ -174,7 +174,7 @@ impl PlayersRoster {
     assert_eq!(32 * 101, out.len());
 
     let path = game_dir.join("PLAYERS.DAT");
-    std::fs::write(&path, &out).map_err(|source| PlayersSaveError { path, source })?;
+    crate::atomic_write::write_atomic(&path, &out).map_err(|source| PlayersSaveError { path, source })?;
     Ok(())
   }
 }
