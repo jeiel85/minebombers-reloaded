@@ -45,13 +45,14 @@ impl State {
   }
 
   fn right(&mut self) {
-    if (self.cursor % 8) != 7 && self.cursor < self.levels.len() {
+    // Stop on the last map: past it there is no slot to draw or pick
+    if (self.cursor % 8) != 7 && self.cursor + 1 < self.levels.len() {
       self.cursor += 1;
     }
   }
 
   fn down(&mut self) {
-    if (self.cursor / 8) < 41 && self.cursor + 8 <= self.levels.len() {
+    if (self.cursor / 8) < 41 && self.cursor + 8 < self.levels.len() {
       self.cursor += 8;
     }
   }
@@ -61,6 +62,10 @@ impl State {
 
     // Don't pick random
     let mut indices: Vec<usize> = (1..self.levels.len()).collect();
+    if indices.is_empty() {
+      // No map files, only "Random": there is nothing to pick, and the loop below would never end
+      return;
+    }
     while self.level_pick.len() < count {
       let mut rng = rand::thread_rng();
       indices.shuffle(&mut rng);
@@ -280,4 +285,84 @@ fn find_levels(path: &Path) -> Result<Vec<Rc<LevelInfo>>, anyhow::Error> {
     LevelInfo::File { name, .. } => (true, name.to_owned()),
   });
   Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// "Random" followed by `maps` map files, the way `find_levels` sorts them
+  fn state_with_maps(maps: usize) -> State {
+    let mut levels = vec![Rc::new(LevelInfo::Random)];
+    for idx in 0..maps {
+      levels.push(Rc::new(LevelInfo::File {
+        name: format!("MAP{}", idx),
+        map: LevelMap::empty(),
+      }));
+    }
+    State {
+      levels,
+      cursor: 0,
+      level_pick: Vec::new(),
+    }
+  }
+
+  #[test]
+  fn right_stops_on_the_last_map() {
+    // Random plus two maps: slots 0..=2
+    let mut state = state_with_maps(2);
+    for _ in 0..5 {
+      state.right();
+    }
+    assert_eq!(state.cursor, 2);
+  }
+
+  #[test]
+  fn down_does_not_move_past_the_last_map() {
+    // Random plus 46 maps (the original's count): slots 0..=46, the last row holds 40..=46
+    let mut state = state_with_maps(46);
+    state.cursor = 39;
+    state.down();
+    assert_eq!(state.cursor, 39, "slot 47 does not exist");
+    state.cursor = 38;
+    state.down();
+    assert_eq!(state.cursor, 46);
+
+    // Exactly one full row: there is no second row to move to
+    let mut state = state_with_maps(7);
+    state.down();
+    assert_eq!(state.cursor, 0);
+  }
+
+  #[test]
+  fn every_reachable_slot_is_a_level() {
+    for maps in 0..20 {
+      let mut state = state_with_maps(maps);
+      for _ in 0..30 {
+        state.right();
+        state.down();
+        assert!(
+          state.cursor < state.levels.len(),
+          "{} maps, cursor {}",
+          maps,
+          state.cursor
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn randomize_without_map_files_picks_nothing_instead_of_hanging() {
+    let mut state = state_with_maps(0);
+    state.randomize(15);
+    assert!(state.level_pick.is_empty());
+  }
+
+  #[test]
+  fn randomize_fills_every_round_from_the_map_files() {
+    let mut state = state_with_maps(3);
+    state.randomize(10);
+    assert_eq!(state.level_pick.len(), 10);
+    assert!(state.level_pick.iter().all(|&idx| (1..=3).contains(&idx)));
+  }
 }
