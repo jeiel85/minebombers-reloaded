@@ -34,7 +34,7 @@ pub fn remember(user_dir: &Path, game_dir: &Path) -> std::io::Result<()> {
     .to_str()
     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "the folder name is not valid text"))?;
   std::fs::create_dir_all(user_dir)?;
-  std::fs::write(user_dir.join(REMEMBERED_FILE), format!("{}\n", text))
+  mb_core::atomic_write::write_atomic(&user_dir.join(REMEMBERED_FILE), format!("{}\n", text))
 }
 
 /// How the user is asked. The program uses native dialogs; tests use a stand-in.

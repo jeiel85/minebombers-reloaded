@@ -1,3 +1,4 @@
+pub mod atomic_write;
 pub mod bitmap;
 pub mod effects;
 pub mod glyphs;

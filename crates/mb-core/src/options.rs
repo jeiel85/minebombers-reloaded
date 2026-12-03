@@ -77,11 +77,12 @@ impl Options {
       bomb_damage: it.read_u8().unwrap(),
       campaign_mode: false,
     };
-    if opts.players > 4 {
+    // The options menu offers 1 to 4 players; 0 would leave nobody to play and underflows the menu's value bar
+    if opts.players == 0 || opts.players > 4 {
       opts.players = 2;
     }
     if opts.bomb_damage > 100 {
-      opts.players = 100;
+      opts.bomb_damage = 100;
     }
     if opts.rounds > 55 {
       opts.rounds = 55;
@@ -112,7 +113,8 @@ impl Options {
   pub fn save(&self, game_dir: &Path) -> Result<(), anyhow::Error> {
     let data = self.save_inner();
     let path = game_dir.join("OPTIONS.CFG");
-    std::fs::write(&path, data).with_context(|| format!("Failed to save options to '{}'", path.display()))?;
+    crate::atomic_write::write_atomic(&path, data)
+      .with_context(|| format!("Failed to save options to '{}'", path.display()))?;
     Ok(())
   }
 
@@ -151,4 +153,46 @@ fn to_duration(value: u32) -> Duration {
 /// CMOS realtime clock interrupt frequency.
 fn from_duration(value: Duration) -> u32 {
   (value.as_secs() * 182 / 10) as u32
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// An `OPTIONS.CFG` image with the given player count and bomb damage, everything else at defaults
+  fn file_with(players: u8, bomb_damage: u8) -> Vec<u8> {
+    let mut buf = Options::default().save_inner();
+    buf[0] = players;
+    buf[16] = bomb_damage;
+    buf
+  }
+
+  #[test]
+  fn bomb_damage_over_100_is_clamped_without_touching_the_player_count() {
+    let opts = Options::from_binary(&file_with(3, 250));
+    assert_eq!(opts.bomb_damage, 100);
+    assert_eq!(opts.players, 3);
+  }
+
+  #[test]
+  fn an_out_of_range_player_count_falls_back_to_two() {
+    assert_eq!(Options::from_binary(&file_with(0, 100)).players, 2);
+    assert_eq!(Options::from_binary(&file_with(5, 100)).players, 2);
+    assert_eq!(Options::from_binary(&file_with(1, 100)).players, 1);
+    assert_eq!(Options::from_binary(&file_with(4, 100)).players, 4);
+  }
+
+  #[test]
+  fn saved_options_load_back_unchanged() {
+    let mut opts = Options::default();
+    opts.players = 4;
+    opts.bomb_damage = 37;
+    opts.rounds = 21;
+    opts.win = WinCondition::ByWins;
+    let loaded = Options::from_binary(&opts.save_inner());
+    assert_eq!(
+      (loaded.players, loaded.bomb_damage, loaded.rounds, loaded.win),
+      (4, 37, 21, WinCondition::ByWins)
+    );
+  }
 }
