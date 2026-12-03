@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const DEFAULT_CONFIG_FILE: &str = "config.toml";
+/// Where a `config.toml` that cannot be read or parsed is copied before the defaults replace it
+pub const UNREADABLE_CONFIG_BACKUP: &str = "config.toml.bak";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisplayConfig {
@@ -252,21 +254,40 @@ impl AppConfig {
   pub fn load_or_create(dir: &Path) -> Self {
     let file = dir.join(DEFAULT_CONFIG_FILE);
     if file.is_file() {
-      match std::fs::read_to_string(&file) {
+      let problem = match std::fs::read_to_string(&file) {
         Ok(content) => match toml::from_str::<AppConfig>(&content) {
           Ok(cfg) => return cfg,
-          Err(err) => {
-            eprintln!("Warning: Failed to parse config.toml ({}). Using defaults.", err);
-          }
+          Err(err) => format!("Failed to parse config.toml ({})", err),
         },
-        Err(err) => {
-          eprintln!("Warning: Failed to read config.toml ({}). Using defaults.", err);
-        }
+        Err(err) => format!("Failed to read config.toml ({})", err),
+      };
+      // The defaults written below replace the file, and a typo in a hand-edited config.toml used to cost the
+      // user every setting in it. Keep a copy first; if even that fails, leave the file alone.
+      let backup = dir.join(UNREADABLE_CONFIG_BACKUP);
+      if let Err(err) = std::fs::copy(&file, &backup) {
+        eprintln!(
+          "Warning: {}. Using defaults and leaving the file as it is (could not copy it to '{}': {}).",
+          problem,
+          backup.display(),
+          err
+        );
+        return AppConfig::default();
       }
+      eprintln!(
+        "Warning: {}. Using defaults; the old file was kept as '{}'.",
+        problem,
+        backup.display()
+      );
     }
 
     let default_cfg = AppConfig::default();
-    let _ = default_cfg.save(dir);
+    if let Err(err) = default_cfg.save(dir) {
+      eprintln!(
+        "Warning: could not write the default config.toml to '{}' ({:#}).",
+        dir.display(),
+        err
+      );
+    }
     default_cfg
   }
 
@@ -274,7 +295,7 @@ impl AppConfig {
   pub fn save(&self, dir: &Path) -> Result<(), anyhow::Error> {
     let file = dir.join(DEFAULT_CONFIG_FILE);
     let content = toml::to_string_pretty(self)?;
-    std::fs::write(file, content)?;
+    mb_core::atomic_write::write_atomic(&file, content)?;
     Ok(())
   }
 
@@ -444,5 +465,62 @@ remote = "L"
     assert_eq!(cfg.gameplay.bot_difficulty, "Hard");
     assert_eq!(cfg.keys.player1.left, "A");
     assert_eq!(cfg.keys.player1.bomb, "J");
+  }
+
+  fn test_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("mb-config-{}-{}", name, std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+  }
+
+  #[test]
+  fn an_unparsable_config_is_kept_before_the_defaults_replace_it() {
+    let dir = test_dir("broken");
+    // A typo a user editing the file by hand could make: an unquoted string
+    let broken = "[display]
+window_mode = Fullscreen
+scale = 3
+";
+    std::fs::write(dir.join(DEFAULT_CONFIG_FILE), broken).unwrap();
+
+    let cfg = AppConfig::load_or_create(&dir);
+
+    assert_eq!(cfg.display.scale, default_scale());
+    assert_eq!(
+      std::fs::read_to_string(dir.join(UNREADABLE_CONFIG_BACKUP)).unwrap(),
+      broken
+    );
+    let rewritten = std::fs::read_to_string(dir.join(DEFAULT_CONFIG_FILE)).unwrap();
+    assert!(toml::from_str::<AppConfig>(&rewritten).is_ok());
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn a_valid_config_is_loaded_and_left_alone() {
+    let dir = test_dir("valid");
+    let content = "[display]
+scale = 3
+";
+    std::fs::write(dir.join(DEFAULT_CONFIG_FILE), content).unwrap();
+
+    let cfg = AppConfig::load_or_create(&dir);
+
+    assert_eq!(cfg.display.scale, 3);
+    assert_eq!(std::fs::read_to_string(dir.join(DEFAULT_CONFIG_FILE)).unwrap(), content);
+    assert!(!dir.join(UNREADABLE_CONFIG_BACKUP).exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+  }
+
+  #[test]
+  fn a_missing_config_is_created_with_defaults() {
+    let dir = test_dir("missing");
+
+    let cfg = AppConfig::load_or_create(&dir);
+
+    assert_eq!(cfg.display.scale, default_scale());
+    assert!(dir.join(DEFAULT_CONFIG_FILE).is_file());
+    assert!(!dir.join(UNREADABLE_CONFIG_BACKUP).exists());
+    std::fs::remove_dir_all(&dir).unwrap();
   }
 }
